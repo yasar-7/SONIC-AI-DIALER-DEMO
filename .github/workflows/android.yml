@@ -26,45 +26,33 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK and install required packages
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
-      - name: Accept Android SDK licences
-        run: yes | sdkmanager --licenses >/dev/null || true
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
 
-      - name: Install required Android SDK platform and build tools
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
-
-      - name: Set up the exact Gradle version required by this project
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
-
-      - name: Create CI debug keystore
+      - name: Verify Gradle wrapper and Java
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
-      - name: Verify Gradle version
-        run: gradle --version
+          java -version
+          ./gradlew --version
 
       - name: Build Debug APK
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Verify APK output
+        run: |
+          test -n "$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          ls -lh app/build/outputs/apk/debug/*.apk
 
       - name: Run unit tests
         id: unit-tests
         continue-on-error: true
-        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -74,6 +62,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Report test status
+      - name: Report unit test status
         if: steps.unit-tests.outcome == 'failure'
-        run: echo 'APK build succeeded, but one or more unit tests failed. See the test step logs.'
+        run: echo 'APK build succeeded, but unit tests failed. Check the unit-test logs separately.'
