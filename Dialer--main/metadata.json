@@ -1,0 +1,6 @@
+{
+  "name": "Sonic AI Dialer",
+  "description": "Hybrid AI-powered Super AMOLED Android dialer with full Telecom integration, dynamic JSON/photo-to-theme studio, game-friendly Dynamic Island call UI, proximity protection, smart caller ID, and verified call recording.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
