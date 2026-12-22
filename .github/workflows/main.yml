@@ -1,54 +1,109 @@
-
-name: Build Jarvis APK
+name: SONIC AI Dialer 2.0 - Build APK
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: sonic-dialer-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build-apk:
+  build-debug-apk:
+    name: Build, verify and package Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout source
+        uses: actions/checkout@v5
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
+          cache: gradle
 
-      - name: Install Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
         with:
-          gradle-version: '9.3.1'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
-      - name: Generate Debug Keystore
+      - name: Prepare Gradle wrapper
+        run: chmod +x ./gradlew
+
+      - name: Create CI debug keystore required by app signing config
         run: |
-          keytool -genkeypair \
-            -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
-      - name: Prepare environment
-        run: touch .env
+      - name: Verify Java and Gradle wrapper
+        run: |
+          java -version
+          ./gradlew --version
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        id: build
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Upload APK
+      - name: Verify APK and application ID
+        id: verify
+        shell: bash
+        run: |
+          APK="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK" || { echo "Debug APK was not generated"; exit 1; }
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          echo "APK: $APK"
+          ls -lh "$APK"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$APK" | tee application-id.txt
+          echo "### APK verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "- File: $APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Application ID: $(cat application-id.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run unit tests
+        id: unit_tests
+        continue-on-error: true
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+
+      - name: Run Android lint
+        id: lint
+        continue-on-error: true
+        run: ./gradlew --no-daemon --stacktrace :app:lintDebug
+
+      - name: Upload Debug APK
+        if: steps.build.outcome == 'success' && steps.verify.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-Debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: SONIC-AI-DIALER-2.0-DEBUG-APK
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Report quality checks
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Quality check results"
+            echo "- APK build: ${{ steps.build.outcome }}"
+            echo "- Unit tests: ${{ steps.unit_tests.outcome }}"
+            echo "- Android lint: ${{ steps.lint.outcome }}"
+            if [ "${{ steps.unit_tests.outcome }}" != "success" ] || [ "${{ steps.lint.outcome }}" != "success" ]; then
+              echo ""
+              echo "> The APK build may still be available above. Review failed quality-check logs before treating the app as release-ready."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
